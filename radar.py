@@ -307,6 +307,23 @@ def open_database():
     return connection
 
 
+def read_allowlist(file_name):
+    official = []
+    with open(file_name, encoding="utf-8") as file:
+        for line in file:
+            line = line.strip().lower()
+            if line != "" and not line.startswith("#"):
+                official.append(line)
+    return official
+
+
+def is_official(domain, official):
+    for good in official:
+        if domain == good or domain.endswith("." + good):
+            return True
+    return False
+
+
 def read_groups(file_name):
     groups = {}
     current = "Other"
@@ -339,17 +356,22 @@ for name, words in read_groups("services_review.txt").items():
     elif name.startswith("Context words"):
         context_words = context_words + words
 
+official = read_allowlist("allowlist.txt")
+
 all_variants = {}
 for word in keywords:
     all_variants[word] = make_variants(word)
-print("Watching", len(keywords), "keywords +", len(context_only), "context-only words")
+print("Watching", len(keywords), "keywords +", len(context_only), "context-only words |", len(official), "official domains ignored")
 
 print()
 print("Test domains (made up):")
 TESTS = ["absheer-sa.com", "spl-express.help", "ajer3.example.com", "xn--bsher-login-xij.com",
          "sama-gov-sa.com", "sama-beauty.com", "madagascar-tours.com", "saudiarabia-news.com",
-         "mobile.checmytrip.com"]
+         "mobile.checmytrip.com", "login.absher.sa", "fakeabsher.sa"]
 for domain in TESTS:
+    if is_official(domain, official):
+        print("   official", domain)
+        continue
     found = find_matches(to_latin(decode_domain(domain)), all_variants, context_only, context_words)
     if found:
         score, level, reasons = score_domain(domain, found)
@@ -394,7 +416,7 @@ while position <= end:
     for entry in entries:
         for domain in get_domains(entry):
             domain = clean(domain)
-            if domain.endswith(".gov.sa") or domain in suspects:
+            if domain.endswith(".gov.sa") or domain in suspects or is_official(domain, official):
                 continue
             latin = to_latin(decode_domain(domain))
             found = find_matches(latin, all_variants, context_only, context_words)

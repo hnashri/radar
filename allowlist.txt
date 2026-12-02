@@ -1,0 +1,10 @@
+# Official domains confirmed by sources in the research report
+# Radar ignores these domains and everything under them
+absher.sa
+nusuk.sa
+haj.gov.sa
+splonline.com.sa
+smsaexpress.com
+aramex.com
+naqelexpress.com
+4se.sa
