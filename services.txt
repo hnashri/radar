@@ -1,0 +1,40 @@
+# Government
+absher
+nafath
+tawakkalna
+sehhaty
+muqeem
+qiwa
+zatca
+najiz
+etimad
+
+# Banks
+alrajhi
+alahli
+riyadbank
+alinma
+albilad
+sabb
+
+# Payments
+stcpay
+mada
+tamara
+tabby
+sadad
+
+# Telecom
+mobily
+
+# Delivery
+splonline
+aramex
+hungerstation
+jahez
+
+# Travel
+saudia
+flynas
+flyadeal
+nusuk
