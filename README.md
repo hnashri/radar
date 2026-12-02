@@ -18,6 +18,7 @@ Radar watches public **Certificate Transparency** logs for newly issued certific
 ```
 pip install requests cryptography
 python radar.py
+python review.py
 ```
 
 ## Files
@@ -28,6 +29,7 @@ python radar.py
 | `services.txt` | Keywords to watch, grouped by category |
 | `services_review.txt` | Short words, context-only words and context words |
 | `allowlist.txt` | Official domains to ignore |
+| `review.py` | Checks saved domains with DNS and records the review status |
 | `step1.py` … `step13.py` | The learning steps that built Radar, one idea at a time |
 
 ## Important
