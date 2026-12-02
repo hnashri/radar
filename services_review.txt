@@ -1,0 +1,34 @@
+# Short - whole part only
+smsa
+spl
+ejar
+ajer
+sdad
+gosi
+sabb
+qiwa
+
+# Context only - alert only next to a context word
+saudia
+tamara
+tabby
+aljazeera
+iger
+zajel
+mada
+sama
+moi
+snb
+saher
+balady
+ehsan
+
+# Context words - never alert alone
+ksa
+gov
+express
+track
+saudi
+post
+delivery
+pay

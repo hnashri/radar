@@ -1,40 +1,52 @@
-# Government
+# Government - documented
 absher
+abshir
+zatca
+nusuk
+musaned
+ajeer
+
+# Logistics - documented
+zajil
+zajjl
+aramex
+aramx
+aremex
+smsaexpress
+splonline
+
+# Payments and banks - documented
+sadad
+alahli
+riyadbank
+aljazira
+bankaljazira
+saudiawwal
+
+# Pre-2023 evidence only
+smasco
+alrajhi
+alinma
+albilad
+
+# Government - no public evidence yet
 nafath
 tawakkalna
 sehhaty
 muqeem
-qiwa
-zatca
 najiz
 etimad
+muroor
 
-# Banks
-alrajhi
-alahli
-riyadbank
-alinma
-albilad
-sabb
-
-# Payments
+# Fintech and telecom - no public evidence yet
 stcpay
-mada
-tamara
-tabby
-sadad
-
-# Telecom
+stcbank
 mobily
 
-# Delivery
-splonline
-aramex
+# Delivery, travel and events - no public evidence yet
 hungerstation
 jahez
-
-# Travel
-saudia
 flynas
 flyadeal
-nusuk
+riyadhseason
+alsaifexpress
