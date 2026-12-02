@@ -6,7 +6,9 @@ import sys
 from datetime import datetime
 
 from radar import read_groups, make_variants, decode_domain, to_latin, find_matches
-from urlscan import last_scan_summary
+import time
+
+from urlscan import last_scan_summary, scan_private, read_result, summarise_result
 
 STATUSES = {
     "needs_review": "يحتاج مراجعة",
@@ -16,6 +18,7 @@ STATUSES = {
     "unknown": "له عنوان بس ما نعرف إذا الصفحة موجودة",
     "other_brand": "مو عن جهاتنا (إنذار قديم غلط)",
     "phishing": "تصيد مؤكد",
+    "blocked": "انحجب (الاستضافة حطت عليه تحذير تصيد)",
     "reported": "تم التبليغ",
 }
 
@@ -108,6 +111,54 @@ def check_new(cursor):
             print("  ", status.ljust(12), level, "(" + str(score) + ")", domain, "| urlscan:", summary, "|", entities)
 
 
+def private_scans(cursor):
+    # For hosts we still cannot judge, ask urlscan for a PRIVATE scan.
+    # urlscan allows 5 private scans a minute, so we wait 13 seconds between them,
+    # then read all the results at the end.
+    rows = cursor.execute(
+        "SELECT domain FROM domains WHERE status IN ('unknown', 'needs_review') ORDER BY score DESC").fetchall()
+    print("Sending", len(rows), "private scans (urlscan opens the pages, not us) ...")
+    sent = []
+    for (domain,) in rows:
+        uuid = scan_private("https://" + domain + "/")
+        if uuid:
+            sent.append((domain, uuid))
+            print("   sent", domain)
+        time.sleep(13)
+    print("Waiting 60 seconds for the last scans to finish ...")
+    time.sleep(60)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    for domain, uuid in sent:
+        result = read_result(uuid)
+        if result is None:
+            summary = "scan not ready, scan " + uuid
+            status = "unknown"
+        else:
+            summary = summarise_result(result) + " | scan " + uuid
+            status = "dead" if summary.startswith("gone") else "blocked" if summary.startswith("blocked") else "needs_review"
+        cursor.execute("UPDATE domains SET status = ?, checked_at = ?, note = ? WHERE domain = ?",
+                       (status, now, "urlscan: " + summary, domain))
+        print("  ", status.ljust(12), domain, "|", summary)
+
+
+def read_scans(cursor):
+    # Read results of scans we already sent (the scan id is saved in the note).
+    rows = cursor.execute(
+        "SELECT domain, note FROM domains WHERE status IN ('unknown', 'needs_review') AND note LIKE '%scan %'").fetchall()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    for domain, note in rows:
+        uuid = note.rsplit("scan ", 1)[1].strip()
+        result = read_result(uuid)
+        if result is None:
+            print("   not ready yet:", domain)
+            continue
+        summary = summarise_result(result) + " | scan " + uuid.rstrip("/").split("/")[-1]
+        status = "dead" if summary.startswith("gone") else "blocked" if summary.startswith("blocked") else "needs_review"
+        cursor.execute("UPDATE domains SET status = ?, checked_at = ?, note = ? WHERE domain = ?",
+                       (status, now, "urlscan: " + summary, domain))
+        print("  ", status.ljust(12), domain, "|", summary)
+
+
 def set_status(cursor, domain, status, note):
     if status not in STATUSES:
         print("Unknown status. Use one of:", ", ".join(STATUSES))
@@ -136,6 +187,10 @@ cursor = connection.cursor()
 if len(sys.argv) >= 4 and sys.argv[1] == "set":
     note = " ".join(sys.argv[4:])
     set_status(cursor, sys.argv[2].lower(), sys.argv[3], note)
+elif len(sys.argv) >= 2 and sys.argv[1] == "results":
+    read_scans(cursor)
+elif len(sys.argv) >= 2 and sys.argv[1] == "scan":
+    private_scans(cursor)
 else:
     recheck_with_matcher(cursor)
     check_new(cursor)

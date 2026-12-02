@@ -42,7 +42,7 @@ def last_scan_summary(host):
     title = (newest.get("page", {}).get("title") or "").lower()
     status = newest.get("page", {}).get("status")
     day = newest["task"]["time"][:10]
-    if "not found" in title or str(status) in ["404", "410"]:
+    if any(words in title for words in GONE_TITLES) or str(status) in ["404", "410"]:
         return "gone on " + day
     return "page seen on " + day
 
@@ -57,4 +57,41 @@ def scan_private(url):
     if response.status_code != 200:
         print("urlscan refused the scan:", response.status_code)
         return None
-    return response.json().get("result")
+    return response.json().get("uuid")
+
+
+# Page titles that mean "the site is gone" on common hosts.
+GONE_TITLES = ["not found", "you found a glitch", "site not found", "page not found",
+               "deployment not found", "there isn't a github pages site here",
+               "account suspended", "this site has been suspended", "404", "is sunsetting",
+               "site is not available"]
+# Page titles that mean the host already put a phishing warning in front of the site.
+BLOCKED_TITLES = ["suspected phishing", "deceptive site", "phishing warning"]
+
+
+def read_result(uuid):
+    uuid = uuid.rstrip("/").split("/")[-1]
+    response = requests.get("https://urlscan.io/api/v1/result/" + uuid + "/",
+                            headers={"API-Key": read_key()}, timeout=30)
+    if response.status_code != 200:
+        return None
+    return response.json()
+
+
+def summarise_result(result):
+    page = result.get("page", {})
+    title = (page.get("title") or "").strip()
+    status = page.get("status")
+    overall = result.get("verdicts", {}).get("overall", {})
+    brands = [b.get("name") for b in (overall.get("brands") or []) if isinstance(b, dict)]
+    gone = any(words in title.lower() for words in GONE_TITLES) or str(status) in ["404", "410"]
+    if any(words in title.lower() for words in BLOCKED_TITLES):
+        return "blocked: '" + title[:50] + "'"
+    if gone or not page:
+        return "gone: '" + title[:50] + "'"
+    summary = "page: '" + title[:60] + "' status " + str(status)
+    if brands:
+        summary = summary + " | urlscan brand: " + ", ".join(brands)
+    if overall.get("malicious"):
+        summary = summary + " | urlscan says malicious"
+    return summary
