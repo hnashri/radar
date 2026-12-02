@@ -1,11 +1,17 @@
 import requests
+import time
 import unicodedata
 from datetime import datetime
 import base64
 from difflib import SequenceMatcher
 from cryptography import x509
 
-LOG = "https://ct.googleapis.com/logs/us1/argon2027h1/ct/v1/"
+LOGS = [
+    "https://ct.cloudflare.com/logs/nimbus2027/ct/v1/",
+    "https://ct.googleapis.com/logs/eu1/xenon2027h1/ct/v1/",
+    "https://ct.googleapis.com/logs/us1/argon2027h1/ct/v1/",
+]
+MAX_AGE_MINUTES = 60
 HOW_MANY = 2000
 BAIT_WORDS = ["login", "verify", "update", "secure", "account", "pay", "gov", "ksa", "sa",
               "track", "express", "post", "delivery", "pack"]
@@ -60,6 +66,29 @@ def make_variants(word):
             if variant not in variants:
                 variants[variant] = "typo"
     return variants
+
+
+def entry_age_minutes(entry):
+    leaf = base64.b64decode(entry["leaf_input"])
+    issued_ms = int.from_bytes(leaf[2:10], "big")
+    return (time.time() * 1000 - issued_ms) / 60000
+
+
+def pick_fresh_log():
+    for log in LOGS:
+        try:
+            sth = requests.get(log + "get-sth", timeout=30).json()
+            last = sth["tree_size"] - 1
+            url = log + "get-entries?start=" + str(last) + "&end=" + str(last)
+            newest = requests.get(url, timeout=30).json()["entries"][0]
+            age = entry_age_minutes(newest)
+            print("  ", log, "-> newest certificate is", round(age), "minutes old")
+            if age <= MAX_AGE_MINUTES:
+                return log, sth
+            print("     WARNING: this log looks frozen, trying the next one")
+        except Exception as error:
+            print("  ", log, "-> could not read:", error)
+    return None, None
 
 
 def get_domains(entry):
@@ -153,7 +182,7 @@ def find_matches(domain, all_variants, context_only, context_words):
                     matched_words.append(word)
                     break
             if word not in matched_words and len(word) >= 5 and len(part) >= 5:
-                if similarity(word, part) > 0.8:
+                if similarity(word, part) >= 0.85:
                     found.append((word, "similar", part))
                     matched_words.append(word)
     return found
@@ -285,7 +314,8 @@ print("Watching", len(keywords), "keywords +", len(context_only), "context-only 
 print()
 print("Test domains (made up):")
 TESTS = ["absheer-sa.com", "spl-express.help", "ajer3.example.com", "xn--bsher-login-xij.com",
-         "sama-gov-sa.com", "sama-beauty.com", "madagascar-tours.com", "saudiarabia-news.com"]
+         "sama-gov-sa.com", "sama-beauty.com", "madagascar-tours.com", "saudiarabia-news.com",
+         "mobile.checmytrip.com"]
 for domain in TESTS:
     found = find_matches(to_latin(decode_domain(domain)), all_variants, context_only, context_words)
     if found:
@@ -295,7 +325,13 @@ for domain in TESTS:
         print("   clean", domain)
 print()
 
-sth = requests.get(LOG + "get-sth", timeout=30).json()
+print("Checking which log is fresh:")
+LOG, sth = pick_fresh_log()
+if LOG is None:
+    print("STOP: no fresh log found. Radar will not pretend everything is fine.")
+    exit()
+print("Using", LOG)
+print()
 end = sth["tree_size"] - 1
 position = end - HOW_MANY + 1
 print("Checking the newest", HOW_MANY, "certificates ...")
