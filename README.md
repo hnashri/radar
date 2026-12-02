@@ -34,6 +34,7 @@ python review.py
 | `common_words.txt` | Real words and names that look like our keywords (mobilya, bashir). Radar removes them before matching |
 | `measure.py` | Measures precision and recall against a private hand-labeled file |
 | `holdout.py` | Builds a fresh test set from a different feed, to check Radar on domains it was never tuned on |
+| `discover.py` | Daily discovery: searches the last day of urlscan.io scans for each brand name and runs the matcher. Never visits a site |
 | `review.py` | Re-checks old alerts with the current matcher, checks DNS, spots free hosts that answer for any name (wildcard DNS), and reads existing urlscan.io scans |
 | `urlscan.py` | Searches existing urlscan.io scans; new scans are always private |
 | `step1.py` … `step13.py` | The learning steps that built Radar, one idea at a time |
