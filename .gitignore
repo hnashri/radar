@@ -1,3 +1,5 @@
 __pycache__/
 .vscode/
 report.md
+radar.db
+radar.db-journal

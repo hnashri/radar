@@ -1,4 +1,5 @@
 import requests
+import sqlite3
 import time
 import unicodedata
 from datetime import datetime
@@ -12,7 +13,7 @@ LOGS = [
     "https://ct.googleapis.com/logs/us1/argon2027h1/ct/v1/",
 ]
 MAX_AGE_MINUTES = 60
-HOW_MANY = 2000
+MAX_PER_RUN = 2000
 BAIT_WORDS = ["login", "verify", "update", "secure", "account", "pay", "gov", "ksa", "sa",
               "track", "express", "post", "delivery", "pack"]
 ARABIZI = [("th", "z"), ("th", "d"), ("dh", "z"), ("q", "k"), ("q", "g"),
@@ -274,6 +275,38 @@ def write_report(suspects, checked):
         file.write("\n".join(lines) + "\n")
 
 
+def open_database():
+    connection = sqlite3.connect("radar.db")
+    cursor = connection.cursor()
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS domains (
+        domain     TEXT PRIMARY KEY,
+        first_seen TEXT NOT NULL,
+        score      INTEGER NOT NULL,
+        level      TEXT NOT NULL,
+        entities   TEXT,
+        status     TEXT NOT NULL DEFAULT 'needs_review'
+    )
+    """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS runs (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_at      TEXT NOT NULL,
+        log         TEXT NOT NULL,
+        first_index INTEGER NOT NULL,
+        last_index  INTEGER NOT NULL,
+        checked     INTEGER NOT NULL,
+        suspects    INTEGER NOT NULL
+    )
+    """)
+    try:
+        cursor.execute("ALTER TABLE runs ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
+    connection.commit()
+    return connection
+
+
 def read_groups(file_name):
     groups = {}
     current = "Other"
@@ -333,8 +366,25 @@ if LOG is None:
 print("Using", LOG)
 print()
 end = sth["tree_size"] - 1
-position = end - HOW_MANY + 1
-print("Checking the newest", HOW_MANY, "certificates ...")
+
+connection = open_database()
+cursor = connection.cursor()
+row = cursor.execute("SELECT MAX(last_index) FROM runs WHERE log = ?", (LOG,)).fetchone()
+last_done = row[0]
+
+if last_done is None:
+    position = end - MAX_PER_RUN + 1
+    skipped = 0
+    print("First run on this log: checking the newest", MAX_PER_RUN, "certificates ...")
+elif end - last_done > MAX_PER_RUN:
+    position = end - MAX_PER_RUN + 1
+    skipped = position - last_done - 1
+    print("Too many new certificates since last run. Skipping", skipped, "and checking the newest", MAX_PER_RUN, "...")
+else:
+    position = last_done + 1
+    skipped = 0
+    print("Continuing from where we stopped:", end - last_done, "new certificates ...")
+first_index = position
 
 suspects = {}
 checked = 0
@@ -353,12 +403,36 @@ while position <= end:
         checked = checked + 1
     position = position + len(entries)
 
+now = datetime.now().strftime("%Y-%m-%d %H:%M")
+new_in_db = 0
+for domain in suspects:
+    score, level, reasons = score_domain(domain, suspects[domain])
+    names = []
+    for match in suspects[domain]:
+        if arabic_name(match[0]) not in names:
+            names.append(arabic_name(match[0]))
+    cursor.execute(
+        "INSERT OR IGNORE INTO domains (domain, first_seen, score, level, entities) VALUES (?, ?, ?, ?, ?)",
+        (domain, now, score, level, " + ".join(names)),
+    )
+    new_in_db = new_in_db + cursor.rowcount
+
+cursor.execute(
+    "INSERT INTO runs (run_at, log, first_index, last_index, checked, suspects, skipped) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    (now, LOG, first_index, end, checked, len(suspects), skipped),
+)
+connection.commit()
+total = cursor.execute("SELECT COUNT(*) FROM domains").fetchone()[0]
+connection.close()
+
 print()
 print("Checked", checked, "certificates")
 print("Suspicious domains:", len(suspects))
 for domain in suspects:
     score, level, reasons = score_domain(domain, suspects[domain])
     print("  ", level, "(" + str(score) + ")", domain)
+
+print("New domains saved:", new_in_db, "| Total in database:", total)
 
 write_report(suspects, checked)
 print()
