@@ -59,3 +59,20 @@ for domain in false_alerts:
 print("Missed (Radar did not catch):")
 for domain in missed:
     print("  ", domain)
+
+# Recall on known Saudi phishing examples from public reports (seeds.txt, private)
+try:
+    with open("seeds.txt", encoding="utf-8") as file:
+        seeds = [line.strip() for line in file if line.strip() and not line.startswith("#")]
+except FileNotFoundError:
+    seeds = []
+if seeds:
+    missed_seeds = []
+    for domain in seeds:
+        if not find_matches(to_latin(decode_domain(domain)), all_variants, context_only, context_words):
+            missed_seeds.append(domain)
+    print()
+    print("Known Saudi phishing examples caught:", len(seeds) - len(missed_seeds), "of", len(seeds),
+          "(" + str(round((len(seeds) - len(missed_seeds)) / len(seeds) * 100)) + "%)")
+    for domain in missed_seeds:
+        print("   missed:", domain)

@@ -5,3 +5,5 @@ radar.db
 radar.db-journal
 services_private.txt
 labels.csv
+holdout.csv
+seeds.txt

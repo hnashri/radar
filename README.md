@@ -33,6 +33,7 @@ python review.py
 | `sweep.py` | Checks public phishing feeds (phishunt, Phishing.Database, PhishStats) for the same keywords. These catch what certificates miss: free hosting subdomains, dynamic DNS and hacked sites |
 | `common_words.txt` | Real words and names that look like our keywords (mobilya, bashir). Radar removes them before matching |
 | `measure.py` | Measures precision and recall against a private hand-labeled file |
+| `holdout.py` | Builds a fresh test set from a different feed, to check Radar on domains it was never tuned on |
 | `review.py` | Checks saved domains with DNS and records the review status |
 | `step1.py` … `step13.py` | The learning steps that built Radar, one idea at a time |
 

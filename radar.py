@@ -180,7 +180,25 @@ COMMON_WORDS = read_common_words("common_words.txt")
 RELATED_WORDS = ["login", "verify", "update", "secure", "account", "pay", "track", "express",
                  "post", "deliv", "pack", "parcel", "ship", "store", "support", "service",
                  "client", "info", "online", "ksa", "saudi", "bank", "sms", "notif", "portal",
-                 "help", "care", "invest", "gov"]
+                 "help", "care", "invest", "gov", "press"]
+COUNTRY_WORDS = ["sa", "ksa", "ar"]
+
+
+# Damerau distance: how many single-letter edits (add, remove, change, swap two
+# neighbours) turn one word into the other. "smseexpress" -> "smsaexpress" = 1.
+def edit_distance(a, b):
+    rows = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a) + 1):
+        rows[i][0] = i
+    for j in range(len(b) + 1):
+        rows[0][j] = j
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            rows[i][j] = min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                rows[i][j] = min(rows[i][j], rows[i - 2][j - 2] + 1)
+    return rows[len(a)][len(b)]
 
 
 def get_tokens(domain):
@@ -213,7 +231,7 @@ def has_related_word(text):
     return False
 
 
-def match_token(token, word, variant, kind, has_context):
+def match_token(token, word, variant, kind, has_context, whole_label):
     # 1) The whole token is the name (or its variant): "aramex", "absheer", "alrahji"
     if token == variant:
         if len(variant) < 5 and kind != "exact":
@@ -224,11 +242,21 @@ def match_token(token, word, variant, kind, has_context):
     if len(word) >= 6 and (token.startswith(variant) or token.endswith(variant)):
         rest = token.replace(variant, "", 1)
         return len(rest) <= 4 or has_related_word(rest)
+    # 2b) 5-letter names at the start or end: only one extra letter, a country word
+    #     or a related word: "zajills", "nusuksa". Not "jaeertcq".
+    #     The one-extra-letter case needs a clean label (no digits or junk around it).
+    if len(word) == 5 and (token.startswith(variant) or token.endswith(variant)):
+        rest = token.replace(variant, "", 1)
+        if (len(rest) <= 1 and whole_label) or rest in COUNTRY_WORDS or has_related_word(rest):
+            return True
     # 3) Anywhere inside a longer token only counts next to a related word:
     #    "packaginaramexs" yes, "asdasdadad" no
     if len(word) >= 5 and variant in token:
         rest = token.replace(variant, " ", 1)
         return has_related_word(rest)
+    # 4) Long names (8+ letters) with one wrong letter: "smseexpress"
+    if kind == "exact" and len(word) >= 8 and edit_distance(token, word) == 1:
+        return True
     return False
 
 
@@ -241,6 +269,7 @@ def find_matches(domain, all_variants, context_only, context_words):
     if len(labels) >= 3 and labels[-2] == "gov" and labels[-1] != "sa":
         return found
 
+    whole_labels = domain.split(".")
     tokens = []
     for token in get_tokens(domain):
         tokens = tokens + remove_common_words(token)
@@ -260,7 +289,7 @@ def find_matches(domain, all_variants, context_only, context_words):
             if word in matched_words:
                 continue
             for variant, kind in all_variants[word].items():
-                if match_token(token, word, variant, kind, has_context):
+                if match_token(token, word, variant, kind, has_context, token in whole_labels):
                     found.append((word, kind, variant))
                     matched_words.append(word)
                     break
