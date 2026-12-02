@@ -1,0 +1,233 @@
+import requests
+from datetime import datetime
+import base64
+from difflib import SequenceMatcher
+from cryptography import x509
+
+LOG = "https://ct.googleapis.com/logs/us1/argon2027h1/ct/v1/"
+HOW_MANY = 2000
+BAIT_WORDS = ["login", "verify", "update", "secure", "account", "pay", "gov", "ksa", "sa"]
+ARABIZI = [("th", "z"), ("th", "d"), ("dh", "z"), ("q", "k"), ("q", "g"),
+           ("ee", "i"), ("oo", "u"), ("aa", "a"), ("kh", "k")]
+BASE_SCORE = {"exact": 40, "arabizi": 50, "typo": 50, "similar": 50}
+
+KIND_AR = {"exact": "استخدام الاسم نفسه", "arabizi": "كتابة بالعربيزي",
+           "typo": "خطأ إملائي متعمد", "similar": "اسم مشابه"}
+LEVEL_AR = {"HIGH": "عالية", "MEDIUM": "متوسطة", "LOW": "منخفضة"}
+NAMES_AR = {
+    "absher": "أبشر", "nafath": "نفاذ", "tawakkalna": "توكلنا", "sehhaty": "صحتي",
+    "muqeem": "مقيم", "qiwa": "قوى", "zatca": "هيئة الزكاة والضريبة والجمارك",
+    "najiz": "ناجز", "etimad": "اعتماد", "alrajhi": "مصرف الراجحي",
+    "alahli": "البنك الأهلي", "riyadbank": "بنك الرياض", "alinma": "مصرف الإنماء",
+    "albilad": "بنك البلاد", "sabb": "البنك السعودي الأول", "stcpay": "STC Pay",
+    "mada": "مدى", "tamara": "تمارا", "tabby": "تابي", "sadad": "سداد",
+    "mobily": "موبايلي", "splonline": "البريد السعودي (سبل)", "aramex": "أرامكس",
+    "hungerstation": "هنقرستيشن", "jahez": "جاهز", "saudia": "الخطوط السعودية",
+    "flynas": "طيران ناس", "flyadeal": "طيران أديل", "nusuk": "نسك",
+}
+
+
+def make_variants(word):
+    variants = {word: "exact"}
+    for old, new in ARABIZI:
+        if old in word:
+            variant = word.replace(old, new)
+            if variant not in variants:
+                variants[variant] = "arabizi"
+    if len(word) >= 5:
+        for i in range(len(word)):
+            variant = word[:i] + word[i] + word[i:]
+            if variant not in variants:
+                variants[variant] = "typo"
+        for i in range(len(word) - 1):
+            variant = word[:i] + word[i + 1] + word[i] + word[i + 2:]
+            if variant not in variants:
+                variants[variant] = "typo"
+    return variants
+
+
+def get_domains(entry):
+    leaf = base64.b64decode(entry["leaf_input"])
+    entry_type = int.from_bytes(leaf[10:12], "big")
+    if entry_type == 0:
+        length = int.from_bytes(leaf[12:15], "big")
+        der = leaf[15:15 + length]
+    else:
+        extra = base64.b64decode(entry["extra_data"])
+        length = int.from_bytes(extra[0:3], "big")
+        der = extra[3:3 + length]
+    try:
+        cert = x509.load_der_x509_certificate(der)
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+        return san.value.get_values_for_type(x509.DNSName)
+    except Exception:
+        return []
+
+
+def clean(domain):
+    domain = domain.lower()
+    if domain.startswith("*."):
+        domain = domain[2:]
+    if domain.startswith("www."):
+        domain = domain[4:]
+    return domain
+
+
+def get_parts(domain):
+    name = domain.rsplit(".", 1)[0]
+    return name.replace(".", "-").split("-")
+
+
+def similarity(a, b):
+    return SequenceMatcher(None, a, b).ratio()
+
+
+def find_matches(domain, all_variants):
+    found = []
+    matched_words = []
+    for part in get_parts(domain):
+        for word in all_variants:
+            if word in matched_words:
+                continue
+            for variant, kind in all_variants[word].items():
+                if part == variant or (len(word) >= 5 and variant in part):
+                    found.append((word, kind, variant))
+                    matched_words.append(word)
+                    break
+            if word not in matched_words and len(word) >= 5 and len(part) >= 5:
+                if similarity(word, part) >= 0.8:
+                    found.append((word, "similar", part))
+                    matched_words.append(word)
+    return found
+
+
+def arabic_name(word):
+    if word in NAMES_AR:
+        return NAMES_AR[word]
+    return word
+
+
+def score_domain(domain, found):
+    word, kind, variant = found[0]
+    score = BASE_SCORE[kind]
+    if kind == "exact":
+        reasons = ["فيه اسم " + arabic_name(word) + " (" + word + ")"]
+    else:
+        percent = round(similarity(word, variant) * 100)
+        reasons = [KIND_AR[kind] + ": " + variant + " بدل " + word
+                   + " (تشابه " + str(percent) + "%)"]
+
+    if len(found) > 1:
+        names = []
+        for match in found:
+            names.append(arabic_name(match[0]))
+        score = score + 20
+        reasons.append("يجمع أكثر من جهة: " + " + ".join(names))
+
+    for bait in BAIT_WORDS:
+        if bait in get_parts(domain):
+            score = score + 10
+            reasons.append("فيه كلمة طُعم: " + bait)
+
+    if not domain.endswith(".sa"):
+        score = score + 10
+        reasons.append("مو نطاق سعودي (.sa)")
+
+    if score >= 70:
+        level = "HIGH"
+    elif score >= 50:
+        level = "MEDIUM"
+    else:
+        level = "LOW"
+    return score, level, reasons
+
+
+def write_report(suspects, checked):
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = []
+    lines.append("# تقرير رادار")
+    lines.append("")
+    lines.append("- **وقت الفحص:** " + now)
+    lines.append("- **عدد الشهادات المفحوصة:** " + str(checked))
+    lines.append("- **عدد النطاقات المشبوهة:** " + str(len(suspects)))
+
+    number = 0
+    for domain in suspects:
+        found = suspects[domain]
+        score, level, reasons = score_domain(domain, found)
+        names = []
+        kinds = []
+        for match in found:
+            names.append(arabic_name(match[0]))
+            if KIND_AR[match[1]] not in kinds:
+                kinds.append(KIND_AR[match[1]])
+        number = number + 1
+        lines.append("")
+        lines.append("## " + str(number) + ". `" + domain + "`")
+        lines.append("")
+        lines.append("- **الجهة المحتمل انتحالها:** " + " + ".join(names))
+        lines.append("- **نوع الانتحال:** " + " + ".join(kinds))
+        lines.append("- **سبب الاشتباه:**")
+        for reason in reasons:
+            lines.append("  - " + reason)
+        lines.append("- **الخطورة:** " + LEVEL_AR[level] + " (" + str(score) + ")")
+        lines.append("- **الحالة:** يحتاج تحقق")
+
+    with open("report.md", "w", encoding="utf-8") as file:
+        file.write("\n".join(lines) + "\n")
+
+
+keywords = []
+with open("services.txt", encoding="utf-8") as file:
+    for line in file:
+        line = line.strip()
+        if line != "" and not line.startswith("#"):
+            keywords.append(line.lower())
+
+all_variants = {}
+for word in keywords:
+    all_variants[word] = make_variants(word)
+print("Watching", len(keywords), "keywords")
+
+print()
+print("Test domains (made up):")
+for domain in ["absheer-sa.com", "nafaz-login.net", "naftah-verify.com", "madagascar-tours.com"]:
+    found = find_matches(domain, all_variants)
+    if found:
+        score, level, reasons = score_domain(domain, found)
+        print("  ", level, "(" + str(score) + ")", domain)
+    else:
+        print("   clean", domain)
+print()
+
+sth = requests.get(LOG + "get-sth", timeout=30).json()
+end = sth["tree_size"] - 1
+position = end - HOW_MANY + 1
+print("Checking the newest", HOW_MANY, "certificates ...")
+
+suspects = {}
+checked = 0
+while position <= end:
+    url = LOG + "get-entries?start=" + str(position) + "&end=" + str(end)
+    entries = requests.get(url, timeout=30).json()["entries"]
+    for entry in entries:
+        for domain in get_domains(entry):
+            domain = clean(domain)
+            if domain.endswith(".gov.sa") or domain in suspects:
+                continue
+            found = find_matches(domain, all_variants)
+            if found:
+                suspects[domain] = found
+        checked = checked + 1
+    position = position + len(entries)
+
+print()
+print("Checked", checked, "certificates")
+print("Suspicious domains:", len(suspects))
+for domain in suspects:
+    score, level, reasons = score_domain(domain, suspects[domain])
+    print("  ", level, "(" + str(score) + ")", domain)
+
+write_report(suspects, checked)
+print()
+print("Arabic report saved to report.md")
