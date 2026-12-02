@@ -1,0 +1,16 @@
+# Words that look like our keywords but mean something else.
+# Radar removes them from a domain before matching.
+# Add a word here only after we confirm it caused a false alert.
+
+# Other languages
+mobilya
+mobile
+nashville
+
+# Personal names
+mubashir
+mubasher
+bashir
+basher
+saddam
+sharma

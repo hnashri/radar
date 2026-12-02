@@ -158,34 +158,112 @@ def similarity(a, b):
     return SequenceMatcher(None, a, b).ratio()
 
 
+# Words that LOOK like our keywords but are something else:
+# real words in other languages and common personal names.
+# We remove them from a domain before matching.
+def read_common_words(file_name):
+    words = []
+    try:
+        with open(file_name, encoding="utf-8") as file:
+            for line in file:
+                line = line.strip().lower()
+                if line != "" and not line.startswith("#"):
+                    words.append(line)
+    except FileNotFoundError:
+        pass
+    return sorted(words, key=len, reverse=True)
+
+
+COMMON_WORDS = read_common_words("common_words.txt")
+
+# Words that phishers glue next to a brand name: "aramex" + "store", "aramex" + "support".
+RELATED_WORDS = ["login", "verify", "update", "secure", "account", "pay", "track", "express",
+                 "post", "deliv", "pack", "parcel", "ship", "store", "support", "service",
+                 "client", "info", "online", "ksa", "saudi", "bank", "sms", "notif", "portal",
+                 "help", "care", "invest", "gov"]
+
+
+def get_tokens(domain):
+    labels = domain.split(".")[:-1]
+    while len(labels) > 1 and labels[-1] in ["com", "net", "org", "gov", "edu", "co", "ac", "sch"]:
+        labels = labels[:-1]
+    tokens = []
+    for label in labels:
+        token = ""
+        for letter in label + "-":
+            if letter.isalpha():
+                token = token + letter
+            else:
+                if token != "":
+                    tokens.append(token)
+                token = ""
+    return tokens
+
+
+def remove_common_words(token):
+    for word in COMMON_WORDS:
+        token = token.replace(word, " ")
+    return [piece for piece in token.split(" ") if piece != ""]
+
+
+def has_related_word(text):
+    for word in RELATED_WORDS:
+        if word in text:
+            return True
+    return False
+
+
+def match_token(token, word, variant, kind, has_context):
+    # 1) The whole token is the name (or its variant): "aramex", "absheer", "alrahji"
+    if token == variant:
+        if len(variant) < 5 and kind != "exact":
+            return has_context
+        return True
+    # 2) Long names (6+ letters) at the start or end, with a short or related rest:
+    #    "alrajhico", "araamexar", "aramexstore"
+    if len(word) >= 6 and (token.startswith(variant) or token.endswith(variant)):
+        rest = token.replace(variant, "", 1)
+        return len(rest) <= 4 or has_related_word(rest)
+    # 3) Anywhere inside a longer token only counts next to a related word:
+    #    "packaginaramexs" yes, "asdasdadad" no
+    if len(word) >= 5 and variant in token:
+        rest = token.replace(variant, " ", 1)
+        return has_related_word(rest)
+    return False
+
+
 def find_matches(domain, all_variants, context_only, context_words):
     found = []
     matched_words = []
-    parts = get_parts(domain)
+
+    # Another country's government domain (moi.gov.ly) is not a Saudi entity
+    labels = domain.split(".")
+    if len(labels) >= 3 and labels[-2] == "gov" and labels[-1] != "sa":
+        return found
+
+    tokens = []
+    for token in get_tokens(domain):
+        tokens = tokens + remove_common_words(token)
 
     has_context = False
-    for part in parts:
-        if part in context_words:
+    for token in tokens:
+        if token in context_words:
             has_context = True
     if has_context:
-        for part in parts:
-            if part in context_only and part not in matched_words:
-                found.append((part, "context", part))
-                matched_words.append(part)
+        for token in tokens:
+            if token in context_only and token not in matched_words:
+                found.append((token, "context", token))
+                matched_words.append(token)
 
-    for part in parts:
+    for token in tokens:
         for word in all_variants:
             if word in matched_words:
                 continue
             for variant, kind in all_variants[word].items():
-                if part == variant or (len(word) >= 5 and variant in part):
+                if match_token(token, word, variant, kind, has_context):
                     found.append((word, kind, variant))
                     matched_words.append(word)
                     break
-            if word not in matched_words and len(word) >= 5 and len(part) >= 5:
-                if similarity(word, part) >= 0.85:
-                    found.append((word, "similar", part))
-                    matched_words.append(word)
     return found
 
 

@@ -31,6 +31,8 @@ python review.py
 | `services_review.txt` | Short words, context-only words and context words |
 | `allowlist.txt` | Official domains to ignore |
 | `sweep.py` | Checks public phishing feeds (phishunt, Phishing.Database, PhishStats) for the same keywords. These catch what certificates miss: free hosting subdomains, dynamic DNS and hacked sites |
+| `common_words.txt` | Real words and names that look like our keywords (mobilya, bashir). Radar removes them before matching |
+| `measure.py` | Measures precision and recall against a private hand-labeled file |
 | `review.py` | Checks saved domains with DNS and records the review status |
 | `step1.py` … `step13.py` | The learning steps that built Radar, one idea at a time |
 
