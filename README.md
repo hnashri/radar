@@ -18,6 +18,7 @@ Radar watches public **Certificate Transparency** logs for newly issued certific
 ```
 pip install requests cryptography
 python radar.py
+python sweep.py
 python review.py
 ```
 
@@ -29,6 +30,7 @@ python review.py
 | `services.txt` | Keywords to watch, grouped by category |
 | `services_review.txt` | Short words, context-only words and context words |
 | `allowlist.txt` | Official domains to ignore |
+| `sweep.py` | Checks public phishing feeds (phishunt, Phishing.Database, PhishStats) for the same keywords. These catch what certificates miss: free hosting subdomains, dynamic DNS and hacked sites |
 | `review.py` | Checks saved domains with DNS and records the review status |
 | `step1.py` … `step13.py` | The learning steps that built Radar, one idea at a time |
 

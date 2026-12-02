@@ -342,120 +342,121 @@ def read_groups(file_name):
     return groups
 
 
-keywords = []
-for words in read_groups("services.txt").values():
-    keywords = keywords + words
-
-context_only = []
-context_words = []
-for name, words in read_groups("services_review.txt").items():
-    if name.startswith("Short"):
+if __name__ == "__main__":
+    keywords = []
+    for words in read_groups("services.txt").values():
         keywords = keywords + words
-    elif name.startswith("Context only"):
-        context_only = context_only + words
-    elif name.startswith("Context words"):
-        context_words = context_words + words
 
-official = read_allowlist("allowlist.txt")
+    context_only = []
+    context_words = []
+    for name, words in read_groups("services_review.txt").items():
+        if name.startswith("Short"):
+            keywords = keywords + words
+        elif name.startswith("Context only"):
+            context_only = context_only + words
+        elif name.startswith("Context words"):
+            context_words = context_words + words
 
-all_variants = {}
-for word in keywords:
-    all_variants[word] = make_variants(word)
-print("Watching", len(keywords), "keywords +", len(context_only), "context-only words |", len(official), "official domains ignored")
+    official = read_allowlist("allowlist.txt")
 
-print()
-print("Test domains (made up):")
-TESTS = ["absheer-sa.com", "spl-express.help", "ajer3.example.com", "xn--bsher-login-xij.com",
-         "sama-gov-sa.com", "sama-beauty.com", "madagascar-tours.com", "saudiarabia-news.com",
-         "mobile.checmytrip.com", "login.absher.sa", "fakeabsher.sa"]
-for domain in TESTS:
-    if is_official(domain, official):
-        print("   official", domain)
-        continue
-    found = find_matches(to_latin(decode_domain(domain)), all_variants, context_only, context_words)
-    if found:
-        score, level, reasons = score_domain(domain, found)
-        print("  ", level, "(" + str(score) + ")", domain)
+    all_variants = {}
+    for word in keywords:
+        all_variants[word] = make_variants(word)
+    print("Watching", len(keywords), "keywords +", len(context_only), "context-only words |", len(official), "official domains ignored")
+
+    print()
+    print("Test domains (made up):")
+    TESTS = ["absheer-sa.com", "spl-express.help", "ajer3.example.com", "xn--bsher-login-xij.com",
+             "sama-gov-sa.com", "sama-beauty.com", "madagascar-tours.com", "saudiarabia-news.com",
+             "mobile.checmytrip.com", "login.absher.sa", "fakeabsher.sa"]
+    for domain in TESTS:
+        if is_official(domain, official):
+            print("   official", domain)
+            continue
+        found = find_matches(to_latin(decode_domain(domain)), all_variants, context_only, context_words)
+        if found:
+            score, level, reasons = score_domain(domain, found)
+            print("  ", level, "(" + str(score) + ")", domain)
+        else:
+            print("   clean", domain)
+    print()
+
+    print("Checking which log is fresh:")
+    LOG, sth = pick_fresh_log()
+    if LOG is None:
+        print("STOP: no fresh log found. Radar will not pretend everything is fine.")
+        exit()
+    print("Using", LOG)
+    print()
+    end = sth["tree_size"] - 1
+
+    connection = open_database()
+    cursor = connection.cursor()
+    row = cursor.execute("SELECT MAX(last_index) FROM runs WHERE log = ?", (LOG,)).fetchone()
+    last_done = row[0]
+
+    if last_done is None:
+        position = end - MAX_PER_RUN + 1
+        skipped = 0
+        print("First run on this log: checking the newest", MAX_PER_RUN, "certificates ...")
+    elif end - last_done > MAX_PER_RUN:
+        position = end - MAX_PER_RUN + 1
+        skipped = position - last_done - 1
+        print("Too many new certificates since last run. Skipping", skipped, "and checking the newest", MAX_PER_RUN, "...")
     else:
-        print("   clean", domain)
-print()
+        position = last_done + 1
+        skipped = 0
+        print("Continuing from where we stopped:", end - last_done, "new certificates ...")
+    first_index = position
 
-print("Checking which log is fresh:")
-LOG, sth = pick_fresh_log()
-if LOG is None:
-    print("STOP: no fresh log found. Radar will not pretend everything is fine.")
-    exit()
-print("Using", LOG)
-print()
-end = sth["tree_size"] - 1
+    suspects = {}
+    checked = 0
+    while position <= end:
+        url = LOG + "get-entries?start=" + str(position) + "&end=" + str(end)
+        entries = requests.get(url, timeout=30).json()["entries"]
+        for entry in entries:
+            for domain in get_domains(entry):
+                domain = clean(domain)
+                if domain.endswith(".gov.sa") or domain in suspects or is_official(domain, official):
+                    continue
+                latin = to_latin(decode_domain(domain))
+                found = find_matches(latin, all_variants, context_only, context_words)
+                if found:
+                    suspects[domain] = found
+            checked = checked + 1
+        position = position + len(entries)
 
-connection = open_database()
-cursor = connection.cursor()
-row = cursor.execute("SELECT MAX(last_index) FROM runs WHERE log = ?", (LOG,)).fetchone()
-last_done = row[0]
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    new_in_db = 0
+    for domain in suspects:
+        score, level, reasons = score_domain(domain, suspects[domain])
+        names = []
+        for match in suspects[domain]:
+            if arabic_name(match[0]) not in names:
+                names.append(arabic_name(match[0]))
+        cursor.execute(
+            "INSERT OR IGNORE INTO domains (domain, first_seen, score, level, entities) VALUES (?, ?, ?, ?, ?)",
+            (domain, now, score, level, " + ".join(names)),
+        )
+        new_in_db = new_in_db + cursor.rowcount
 
-if last_done is None:
-    position = end - MAX_PER_RUN + 1
-    skipped = 0
-    print("First run on this log: checking the newest", MAX_PER_RUN, "certificates ...")
-elif end - last_done > MAX_PER_RUN:
-    position = end - MAX_PER_RUN + 1
-    skipped = position - last_done - 1
-    print("Too many new certificates since last run. Skipping", skipped, "and checking the newest", MAX_PER_RUN, "...")
-else:
-    position = last_done + 1
-    skipped = 0
-    print("Continuing from where we stopped:", end - last_done, "new certificates ...")
-first_index = position
-
-suspects = {}
-checked = 0
-while position <= end:
-    url = LOG + "get-entries?start=" + str(position) + "&end=" + str(end)
-    entries = requests.get(url, timeout=30).json()["entries"]
-    for entry in entries:
-        for domain in get_domains(entry):
-            domain = clean(domain)
-            if domain.endswith(".gov.sa") or domain in suspects or is_official(domain, official):
-                continue
-            latin = to_latin(decode_domain(domain))
-            found = find_matches(latin, all_variants, context_only, context_words)
-            if found:
-                suspects[domain] = found
-        checked = checked + 1
-    position = position + len(entries)
-
-now = datetime.now().strftime("%Y-%m-%d %H:%M")
-new_in_db = 0
-for domain in suspects:
-    score, level, reasons = score_domain(domain, suspects[domain])
-    names = []
-    for match in suspects[domain]:
-        if arabic_name(match[0]) not in names:
-            names.append(arabic_name(match[0]))
     cursor.execute(
-        "INSERT OR IGNORE INTO domains (domain, first_seen, score, level, entities) VALUES (?, ?, ?, ?, ?)",
-        (domain, now, score, level, " + ".join(names)),
+        "INSERT INTO runs (run_at, log, first_index, last_index, checked, suspects, skipped) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (now, LOG, first_index, end, checked, len(suspects), skipped),
     )
-    new_in_db = new_in_db + cursor.rowcount
+    connection.commit()
+    total = cursor.execute("SELECT COUNT(*) FROM domains").fetchone()[0]
+    connection.close()
 
-cursor.execute(
-    "INSERT INTO runs (run_at, log, first_index, last_index, checked, suspects, skipped) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    (now, LOG, first_index, end, checked, len(suspects), skipped),
-)
-connection.commit()
-total = cursor.execute("SELECT COUNT(*) FROM domains").fetchone()[0]
-connection.close()
+    print()
+    print("Checked", checked, "certificates")
+    print("Suspicious domains:", len(suspects))
+    for domain in suspects:
+        score, level, reasons = score_domain(domain, suspects[domain])
+        print("  ", level, "(" + str(score) + ")", domain)
 
-print()
-print("Checked", checked, "certificates")
-print("Suspicious domains:", len(suspects))
-for domain in suspects:
-    score, level, reasons = score_domain(domain, suspects[domain])
-    print("  ", level, "(" + str(score) + ")", domain)
+    print("New domains saved:", new_in_db, "| Total in database:", total)
 
-print("New domains saved:", new_in_db, "| Total in database:", total)
-
-write_report(suspects, checked)
-print()
-print("Arabic report saved to report.md")
+    write_report(suspects, checked)
+    print()
+    print("Arabic report saved to report.md")
