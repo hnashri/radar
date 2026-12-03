@@ -17,3 +17,11 @@ run_radar.sh
 keep_linux.vbs
 run_hidden.vbs
 setup_schedule.bat
+radar_backup*.db
+check_db.py
+
+# Java dashboard: build output, IDE files and the downloaded library
+dashboard/out/
+dashboard/.idea/
+dashboard/lib/*.jar
+_to_delete/
