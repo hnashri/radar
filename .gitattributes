@@ -1,0 +1,4 @@
+# Count SQL files in the GitHub language bar (GitHub hides SQL by default).
+*.sql linguist-detectable=true
+# Keep Linux line endings in shell scripts so cron can run them.
+*.sh text eol=lf
