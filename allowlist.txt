@@ -11,3 +11,12 @@ naqelexpress.com
 mobily.com.sa
 flynas.com
 aramex.com.au
+
+# Added 2026-12-03 from the review queue: official sites of the services themselves
+bankalbilad.com.sa
+stcbank.com.sa
+stcpay.com.sa
+najiz.sa
+musaned.com.sa
+etimad.sa
+qiwa.sa

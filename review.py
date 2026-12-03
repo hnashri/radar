@@ -191,20 +191,26 @@ def show_summary(cursor):
         print("  ", STATUSES.get(status, status), ":", count)
 
 
-connection = open_database()
-cursor = connection.cursor()
+def main():
+    # Runs only when we start review.py directly, not when another file imports it.
+    connection = open_database()
+    cursor = connection.cursor()
 
-if len(sys.argv) >= 4 and sys.argv[1] == "set":
-    note = " ".join(sys.argv[4:])
-    set_status(cursor, sys.argv[2].lower(), sys.argv[3], note)
-elif len(sys.argv) >= 2 and sys.argv[1] == "results":
-    read_scans(cursor)
-elif len(sys.argv) >= 2 and sys.argv[1] == "scan":
-    private_scans(cursor)
-else:
-    recheck_with_matcher(cursor)
-    check_new(cursor)
+    if len(sys.argv) >= 4 and sys.argv[1] == "set":
+        note = " ".join(sys.argv[4:])
+        set_status(cursor, sys.argv[2].lower(), sys.argv[3], note)
+    elif len(sys.argv) >= 2 and sys.argv[1] == "results":
+        read_scans(cursor)
+    elif len(sys.argv) >= 2 and sys.argv[1] == "scan":
+        private_scans(cursor)
+    else:
+        recheck_with_matcher(cursor)
+        check_new(cursor)
 
-connection.commit()
-show_summary(cursor)
-connection.close()
+    connection.commit()
+    show_summary(cursor)
+    connection.close()
+
+
+if __name__ == "__main__":
+    main()
