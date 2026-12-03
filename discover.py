@@ -15,7 +15,8 @@ from urlscan import read_key, GONE_TITLES, BLOCKED_TITLES
 # we only read what urlscan already saw (title, status), then our matcher decides.
 DAYS = 1
 SEARCH = "https://urlscan.io/api/v1/search/"
-PARKED_TITLES = ["parked", "for sale", "domain is available", "buy this domain", "redirecting..."]
+PARKED_TITLES = ["parked", "for sale", "domain is available", "buy this domain", "redirecting...",
+                 "domain registered at"]
 
 
 def page_state(title, status):
