@@ -8,3 +8,10 @@ labels.csv
 holdout.csv
 seeds.txt
 urlscan_key.txt
+triage.txt
+report_ajeer.txt
+ajeer_report.pdf
+logs/
+run_radar.bat
+run_hidden.vbs
+setup_schedule.bat

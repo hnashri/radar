@@ -1,0 +1,26 @@
+# Arabic phrases that only a Saudi entity's page would have in its title.
+# discover.py searches urlscan page titles for these. Keep them specific:
+# short words like "المرور" (also means "password") or "اعتماد" (also "trust") cause noise.
+البريد السعودي
+أبشر
+النفاذ الوطني
+مصرف الراجحي
+البنك الأهلي السعودي
+مصرف الإنماء
+بنك البلاد
+بنك الرياض
+مساند
+ناجز
+توكلنا
+سمسا
+ساهر
+نسك
+منصة اعتماد
+منصة إيجار
+الجوازات السعودية
+هيئة الزكاة والضريبة والجمارك
+التأمينات الاجتماعية
+حساب المواطن
+موسم الرياض
+المرور السعودي
+وزارة الداخلية السعودية

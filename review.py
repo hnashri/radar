@@ -78,6 +78,15 @@ def recheck_with_matcher(cursor):
         if not find_matches(to_latin(decode_domain(domain)), all_variants, context_only, context_words):
             cursor.execute("UPDATE domains SET status = ? WHERE domain = ?", ("other_brand", domain))
             cleared = cleared + 1
+    # Alerts that came from page titles: keep them only if the title still has a phrase from titles.txt
+    with open("titles.txt", encoding="utf-8") as file:
+        phrases = [line.strip() for line in file if line.strip() and not line.startswith("#")]
+    rows = cursor.execute(
+        "SELECT domain, note FROM domains WHERE source = 'urlscan_title' AND status IN ('needs_review', 'dead', 'unknown', 'parked')").fetchall()
+    for domain, note in rows:
+        if not any(phrase in (note or "") for phrase in phrases):
+            cursor.execute("UPDATE domains SET status = ? WHERE domain = ?", ("other_brand", domain))
+            cleared = cleared + 1
     print("Old alerts the new matcher no longer raises:", cleared)
 
 

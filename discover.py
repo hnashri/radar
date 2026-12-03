@@ -1,4 +1,5 @@
 import sqlite3
+import sys
 import time
 from datetime import datetime
 
@@ -13,7 +14,15 @@ from urlscan import read_key, GONE_TITLES, BLOCKED_TITLES
 # urlscan.io scans hundreds of thousands of pages a day (from many people and tools).
 # We search those scans for each brand name in the last DAYS days. We never visit a site:
 # we only read what urlscan already saw (title, status), then our matcher decides.
-DAYS = 1
+DAYS = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+# Many Saudi phishing pages have NO brand in the domain (mnar1299-hash.github.io),
+# but they copy the real page title. So we also search page TITLES for Arabic names.
+def read_titles(file_name):
+    with open(file_name, encoding="utf-8") as file:
+        return [line.strip() for line in file if line.strip() and not line.startswith("#")]
+
+
+TITLE_NAMES = read_titles("titles.txt")
 SEARCH = "https://urlscan.io/api/v1/search/"
 PARKED_TITLES = ["parked", "for sale", "domain is available", "buy this domain", "redirecting...",
                  "domain registered at"]
@@ -92,6 +101,42 @@ for word in search_words:
         fresh = fresh + 1
     print("  ", word, ":", len(results), "scans,", fresh, "new lookalikes")
     time.sleep(1)
+
+print("Searching page titles for", len(TITLE_NAMES), "Arabic names ...")
+title_hits = {}
+for name in TITLE_NAMES:
+    query = 'page.title:"' + name + '" AND date:>now-' + str(DAYS) + "d"
+    try:
+        response = requests.get(SEARCH, params={"q": query, "size": 100},
+                                headers={"API-Key": key}, timeout=30)
+        results = response.json().get("results", []) if response.status_code == 200 else []
+    except (requests.RequestException, ValueError):
+        results = []
+    fresh = 0
+    for item in results:
+        domain = clean(item.get("page", {}).get("domain", ""))
+        if domain == "" or domain in known or domain in new_found or domain in title_hits:
+            continue
+        if is_official(domain, official) or domain.endswith(".sa"):
+            continue
+        state = page_state(item["page"].get("title"), item["page"].get("status"))
+        title_hits[domain] = (name, state, item["page"].get("title") or "", item["_id"], item["page"].get("url", ""))
+        fresh = fresh + 1
+    if results:
+        print("  ", name, ":", len(results), "scans,", fresh, "new pages")
+    time.sleep(1)
+
+for domain, (name, state, title, uuid, url) in title_hits.items():
+    cursor.execute(
+        "INSERT OR IGNORE INTO domains (domain, first_seen, score, level, entities, status, source, note)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (domain, now, 60, "MEDIUM", name, state, "urlscan_title",
+         "urlscan title: '" + title[:60] + "' | url " + url[:120] + " | scan " + uuid),
+    )
+print("Pages with a Saudi name in the title:", len(title_hits))
+for domain, (name, state, title, uuid, url) in title_hits.items():
+    print("  ", state.ljust(12), domain, "| '" + title[:50] + "'")
+print()
 
 for domain, (found, state, title, uuid) in new_found.items():
     score, level, reasons = score_domain(domain, found)
