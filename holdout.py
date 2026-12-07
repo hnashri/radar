@@ -1,4 +1,6 @@
 import csv
+import os
+import sys
 import time
 from urllib.parse import urlparse
 
@@ -11,6 +13,8 @@ from radar import read_groups, make_variants, decode_domain, to_latin, find_matc
 # that contain each brand name, then runs today's matcher on every host.
 # We keep BOTH flagged and not-flagged hosts, so we can measure precision AND recall.
 # PhishStats allows 50 requests a day without a key, so we ask about 20 brands only.
+# Run it once a day: new hosts are ADDED to holdout.csv, old rows and labels are kept.
+# Then label the new rows by hand (yes / no / unsure) and run: python3 holdout.py score
 BRANDS = ["absher", "nafath", "tawakkalna", "sadad", "aramex", "smsa", "zajil", "alrajhi",
           "alinma", "albilad", "alahli", "riyadbank", "stcpay", "mobily", "musaned", "nusuk",
           "zatca", "splonline", "jahez", "hungerstation"]
@@ -32,10 +36,35 @@ all_variants = {}
 for word in keywords:
     all_variants[word] = make_variants(word)
 
+def score():
+    # Precision and recall on the hand-labeled rows of holdout.csv ("unsure" rows are left out).
+    with open("holdout.csv", encoding="utf-8-sig") as file:
+        rows = [row for row in csv.DictReader(file) if row["label"] in ["yes", "no"]]
+    caught = len([r for r in rows if r["label"] == "yes" and r["radar_flags"] == "yes"])
+    missed = [r["domain"] for r in rows if r["label"] == "yes" and r["radar_flags"] == "no"]
+    false_alerts = [r["domain"] for r in rows if r["label"] == "no" and r["radar_flags"] == "yes"]
+    print("Labeled:", len(rows), "| real phishing:", caught + len(missed))
+    if caught + len(false_alerts):
+        print("Precision:", round(100 * caught / (caught + len(false_alerts))), "%")
+    if caught + len(missed):
+        print("Recall:   ", round(100 * caught / (caught + len(missed))), "%")
+    print("Missed:", missed)
+    print("False alerts:", false_alerts)
+
+
+if len(sys.argv) >= 2 and sys.argv[1] == "score":
+    score()
+    sys.exit()
+
 already = set()
 with open("labels.csv", encoding="utf-8-sig") as file:
     for row in csv.DictReader(file):
         already.add(row["domain"])
+# Hosts already in holdout.csv are not added again.
+if os.path.exists("holdout.csv"):
+    with open("holdout.csv", encoding="utf-8-sig") as file:
+        for row in csv.DictReader(file):
+            already.add(row["domain"])
 
 hosts = {}
 for brand in BRANDS:
@@ -54,9 +83,11 @@ for brand in BRANDS:
             hosts[host] = (brand, item["url"])
     time.sleep(2)
 
-with open("holdout.csv", "w", newline="", encoding="utf-8-sig") as file:
+new_file = not os.path.exists("holdout.csv")
+with open("holdout.csv", "a", newline="", encoding="utf-8-sig" if new_file else "utf-8") as file:
     writer = csv.writer(file)
-    writer.writerow(["domain", "asked_brand", "url", "radar_flags", "label"])
+    if new_file:
+        writer.writerow(["domain", "asked_brand", "url", "radar_flags", "label"])
     flagged = 0
     for host, (brand, url) in hosts.items():
         found = find_matches(to_latin(decode_domain(host)), all_variants, context_only, context_words)
@@ -64,4 +95,4 @@ with open("holdout.csv", "w", newline="", encoding="utf-8-sig") as file:
             flagged = flagged + 1
         writer.writerow([host, brand, url, "yes" if found else "no", ""])
 print()
-print("New hosts:", len(hosts), "| Radar flags:", flagged, "| saved to holdout.csv")
+print("New hosts:", len(hosts), "| Radar flags:", flagged, "| added to holdout.csv")
