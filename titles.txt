@@ -24,3 +24,37 @@
 موسم الرياض
 المرور السعودي
 وزارة الداخلية السعودية
+
+# Added 2026-12-06: entities from services.txt that had no title phrase yet.
+# Arabic first. English only for full names that a normal page would not use.
+# Left out on purpose (common words, too much noise): جاهز (ready), مقيم (resident), صحتي (my health).
+زاجل
+أرامكس
+ارامكس
+خدمة سداد
+منصة قوى
+منصة أجير
+بنك الجزيرة
+البنك السعودي الأول
+اس تي سي باي
+اس تي سي بنك
+موبايلي
+هنقرستيشن
+طيران ناس
+طيران أديل
+SMSA Express
+Saudi Post
+Zajil Express
+
+# Added 2026-12-07 with the new entities
+البنك السعودي الفرنسي
+البنك العربي الوطني
+البنك السعودي للاستثمار
+الخطوط السعودية
+طيران الرياض
+زين السعودية
+مرسول
+منصة سكني
+منصة مدد
+منصة موعد
+منصة إحسان

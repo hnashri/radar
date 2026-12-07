@@ -70,7 +70,14 @@ for column in ["source TEXT", "note TEXT"]:
         pass
 known = set(row[0] for row in cursor.execute("SELECT domain FROM domains").fetchall())
 
-search_words = [word for word in keywords if len(word) >= 5]
+# The "Extended" group (many new brands) is searched only in the morning and evening runs,
+# so we stay inside urlscan's daily search limit.
+extended = []
+for name, words in read_groups("services.txt").items():
+    if name.startswith("Extended"):
+        extended = extended + words
+search_extended = datetime.now().hour in [9, 21]
+search_words = [word for word in keywords if len(word) >= 5 and (search_extended or word not in extended)]
 print("Searching urlscan for", len(search_words), "brand names, last", DAYS, "day(s)")
 now = datetime.now().strftime("%Y-%m-%d %H:%M")
 new_found = {}
