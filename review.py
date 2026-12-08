@@ -10,6 +10,8 @@ import time
 
 from urlscan import last_scan_summary, scan_private, read_result, summarise_result
 
+SCANS_PER_RUN = 30
+
 STATUSES = {
     "needs_review": "يحتاج مراجعة",
     "dead": "ميت (ما له عنوان)",
@@ -29,7 +31,7 @@ STATUSES = {
 def open_database():
     connection = sqlite3.connect("radar.db")
     cursor = connection.cursor()
-    for column in ["ip TEXT", "checked_at TEXT", "note TEXT"]:
+    for column in ["ip TEXT", "checked_at TEXT", "note TEXT", "scanned_at TEXT", "target_country TEXT"]:
         try:
             cursor.execute("ALTER TABLE domains ADD COLUMN " + column)
         except sqlite3.OperationalError:
@@ -92,6 +94,21 @@ def recheck_with_matcher(cursor):
     print("Old alerts the new matcher no longer raises:", cleared)
 
 
+def mark_other_countries(cursor):
+    # Lookalikes that target another country (like aramex-track-au.com for Australia)
+    # are real phishing, but not about Saudi Arabia, so they do not count in our stats.
+    # target_country is empty for Saudi targets (most domains). Old rows get 'AU' too.
+    cursor.execute("UPDATE domains SET target_country = 'AU' WHERE target_country IS NULL"
+                   " AND status = 'not_saudi' AND (domain LIKE '%.au' OR domain LIKE '%-au.%')")
+    rows = cursor.execute(
+        "SELECT domain FROM domains WHERE status IN ('needs_review', 'unknown', 'dead')"
+        " AND (domain LIKE '%.au' OR domain LIKE '%-au.%')").fetchall()
+    for (domain,) in rows:
+        cursor.execute("UPDATE domains SET status = 'not_saudi', target_country = 'AU', note = ? WHERE domain = ?",
+                       ("targets Australia (.au / -au in the name)", domain))
+    print("Lookalikes for other countries:", len(rows))
+
+
 def check_new(cursor):
     rows = cursor.execute(
         "SELECT domain, score, level, entities FROM domains WHERE status = ? ORDER BY score DESC",
@@ -127,8 +144,13 @@ def private_scans(cursor):
     # For hosts we still cannot judge, ask urlscan for a PRIVATE scan.
     # urlscan allows 5 private scans a minute, so we wait 13 seconds between them,
     # then read all the results at the end.
+    # urlscan also allows only 50 private scans a DAY, and watch.py uses up to 20 of them.
+    # So we send at most SCANS_PER_RUN, highest score first, and skip domains we
+    # scanned in the last 7 days. The rest wait for the next run.
     rows = cursor.execute(
-        "SELECT domain FROM domains WHERE status IN ('unknown', 'needs_review') ORDER BY score DESC").fetchall()
+        "SELECT domain FROM domains WHERE status IN ('unknown', 'needs_review')"
+        " AND (scanned_at IS NULL OR scanned_at < datetime('now', 'localtime', '-7 days'))"
+        " ORDER BY score DESC LIMIT ?", (SCANS_PER_RUN,)).fetchall()
     print("Sending", len(rows), "private scans (urlscan opens the pages, not us) ...")
     sent = []
     for (domain,) in rows:
@@ -148,8 +170,8 @@ def private_scans(cursor):
         else:
             summary = summarise_result(result) + " | scan " + uuid
             status = "dead" if summary.startswith("gone") else "blocked" if summary.startswith("blocked") else "needs_review"
-        cursor.execute("UPDATE domains SET status = ?, checked_at = ?, note = ? WHERE domain = ?",
-                       (status, now, "urlscan: " + summary, domain))
+        cursor.execute("UPDATE domains SET status = ?, checked_at = ?, scanned_at = ?, note = ? WHERE domain = ?",
+                       (status, now, now, "urlscan: " + summary, domain))
         print("  ", status.ljust(12), domain, "|", summary)
 
 
@@ -204,9 +226,12 @@ def main():
     elif len(sys.argv) >= 2 and sys.argv[1] == "results":
         read_scans(cursor)
     elif len(sys.argv) >= 2 and sys.argv[1] == "scan":
+        # Other countries first, so no private scan is spent on them.
+        mark_other_countries(cursor)
         private_scans(cursor)
     else:
         recheck_with_matcher(cursor)
+        mark_other_countries(cursor)
         check_new(cursor)
 
     connection.commit()
