@@ -1,3 +1,4 @@
+import re
 import requests
 import sqlite3
 import time
@@ -18,11 +19,13 @@ BAIT_WORDS = ["login", "verify", "update", "secure", "account", "pay", "gov", "k
               "track", "express", "post", "delivery", "pack"]
 ARABIZI = [("th", "z"), ("th", "d"), ("dh", "z"), ("q", "k"), ("q", "g"),
            ("ee", "i"), ("oo", "u"), ("aa", "a"), ("kh", "k")]
-BASE_SCORE = {"exact": 40, "arabizi": 50, "typo": 50, "similar": 50, "context": 40}
+BASE_SCORE = {"exact": 40, "arabizi": 50, "typo": 50, "similar": 50, "context": 40, "missing": 50,
+              "lookalike": 60}
 
 KIND_AR = {"exact": "استخدام الاسم نفسه", "arabizi": "كتابة بالعربيزي",
            "typo": "خطأ إملائي متعمد", "similar": "اسم مشابه",
-           "context": "اسم قصير مع كلمة سياق"}
+           "context": "اسم قصير مع كلمة سياق", "missing": "حرف ناقص",
+           "lookalike": "أرقام أو حروف تشبه حروف الاسم (0 بدل o، 1 بدل l، rn بدل m)"}
 LEVEL_AR = {"HIGH": "عالية", "MEDIUM": "متوسطة", "LOW": "منخفضة"}
 LOOKALIKES = {"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
               "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d", "ɡ": "g",
@@ -47,6 +50,125 @@ NAMES_AR = {
     "alsaifexpress": "السيف إكسبرس", "hungerstation": "هنقرستيشن", "jahez": "جاهز",
     "saudia": "الخطوط السعودية", "flynas": "طيران ناس", "flyadeal": "طيران أديل",
     "riyadhseason": "موسم الرياض",
+    "alfransi": "البنك السعودي الفرنسي", "saib": "البنك السعودي للاستثمار",
+    "arabnational": "البنك العربي الوطني", "urpay": "يور باي", "tiqmo": "تيقمو",
+    "zain": "زين", "salam": "سلام موبايل", "lebara": "ليبارا", "virginmobile": "فيرجن موبايل",
+    "mrsool": "مرسول", "thechefz": "ذا شفز", "keeta": "كيتا", "careem": "كريم",
+    "aymakan": "أي مكان", "noon": "نون", "toyou": "تويو", "ninja": "نينجا",
+    "riyadhair": "طيران الرياض", "sakani": "سكني", "mudad": "مدد", "mawid": "موعد",
+    "tadawul": "تداول",
+    "derayah": "Derayah",
+    "jadwa": "Jadwa",
+    "nayifat": "Nayifat",
+    "geidea": "جيديا",
+    "hyperpay": "HyperPay",
+    "paytabs": "PayTabs",
+    "moyasar": "ميسر",
+    "darahem": "دراهم",
+    "simah": "سمة",
+    "enjaz": "إنجاز",
+    "saudipayments": "المدفوعات السعودية",
+    "redbullmobile": "Red Bull Mobile",
+    "marafiq": "Marafiq",
+    "saudielectricity": "Saudi Electricity",
+    "almosafer": "Almosafer",
+    "rehlat": "Rehlat",
+    "shgardi": "شقردي",
+    "albaik": "البيك",
+    "herfy": "هرفي",
+    "shawarmer": "شاورمر",
+    "lugmety": "لقيمات",
+    "foodics": "Foodics",
+    "jarir": "جرير",
+    "nahdi": "Nahdi",
+    "aldawaa": "Al-Dawaa",
+    "goldenscent": "Golden Scent",
+    "ounass": "Ounass",
+    "namshi": "Namshi",
+    "floward": "فلاورد",
+    "mumzworld": "Mumzworld",
+    "cenomi": "فوكس وغيرها",
+    "othaim": "Al Othaim",
+    "bindawood": "BinDawood",
+    "alshaya": "Alshaya",
+    "imile": "iMile",
+    "tawuniya": "التعاونية",
+    "medgulf": "Medgulf",
+    "malath": "Malath",
+    "wasfaty": "وصفتي",
+    "vezeeta": "Vezeeta",
+    "madrasati": "مدرستي",
+    "qiyas": "قياس",
+    "jadarat": "جدارات",
+    "mawhiba": "موهبة",
+    "taqat": "طاقات",
+    "doroob": "دروب",
+    "wasalt": "Wasalt",
+    "bayut": "Bayut",
+    "mullak": "مُلاك",
+    "mojaz": "موجز",
+    "syarah": "سيارة",
+    "haraj": "حراج",
+    "petromin": "Petromin",
+    "webook": "Webook",
+    "ticketmx": "TicketMX",
+    "platinumlist": "Platinumlist",
+    "mdlbeast": "MDLBEAST",
+    "stctv": "STC TV",
+    "jawwy": "Jawwy",
+    "joodeskan": "جود الإسكان",
+    "ksrelief": "KSrelief",
+    "monshaat": "منشآت",
+    "fasah": "فسح",
+    "logisti": "لوجستي",
+    "ksavisa": "تأشيرة السعودية",
+    "investsaudi": "استثمر في السعودية",
+    "visitsaudi": "روح السعودية",
+    "citizenaccount": "حساب المواطن",
+    "istitlaa": "استطلاع",
+    "kollonaamn": "كلنا أمن",
+    "mawani": "Mawani",
+    "senaei": "صناعي",
+    "mutaasil": "متصل",
+    "jeddahseason": "Jeddah Season",
+    "riyadhmetro": "النقل العام",
+    "saptco": "SAPTCO",
+    "visionbank": "بنك الرؤية",
+    "snbcapital": "SNB Capital",
+    "riyadcapital": "Riyad Capital",
+    "emkan": "إمكان",
+    "paylink": "Paylink",
+    "rasid": "Rasid",
+    "flyin": "Flyin",
+    "extra": "إكسترا",
+    "danube": "Danube",
+    "panda": "Panda",
+    "niceone": "Nice One",
+    "tamimi": "Tamimi",
+    "centrepoint": "Centrepoint",
+    "barq": "برق",
+    "walaa": "Walaa",
+    "bupa": "Bupa",
+    "enaya": "Enaya",
+    "seha": "صحة",
+    "noor": "نور",
+    "hadaf": "هدف",
+    "wafi": "وافي",
+    "aqar": "عقار",
+    "najm": "نجم",
+    "morni": "مرني",
+    "theeb": "Theeb",
+    "yelo": "Yelo",
+    "lumi": "Lumi",
+    "shahid": "Shahid",
+    "hafiz": "حافز",
+    "saber": "سابر",
+    "masar": "مسار",
+    "naama": "نما",
+    "futurex": "FutureX",
+    "tamm": "تم",
+    "furas": "فرص",
+    "hafil": "حافل",
 }
 
 
@@ -66,6 +188,14 @@ def make_variants(word):
             variant = word[:i] + word[i + 1] + word[i] + word[i + 2:]
             if variant not in variants:
                 variants[variant] = "typo"
+    # One letter missing: "abshr", "nafth". Only for names of 6+ letters. Many of these are
+    # real words or names ("asher" from absher, "alina" from alinma), so a missing-letter
+    # match only counts next to a context word like sa, ksa, login or bank.
+    if len(word) >= 6:
+        for i in range(len(word)):
+            variant = word[:i] + word[i + 1:]
+            if variant not in variants:
+                variants[variant] = "missing"
     return variants
 
 
@@ -234,6 +364,8 @@ def has_related_word(text):
 def match_token(token, word, variant, kind, has_context, whole_label):
     # 1) The whole token is the name (or its variant): "aramex", "absheer", "alrahji"
     if token == variant:
+        if kind == "missing":
+            return has_context
         if len(variant) < 5 and kind != "exact":
             return has_context
         return True
@@ -260,7 +392,32 @@ def match_token(token, word, variant, kind, has_context, whole_label):
     return False
 
 
+# Digits and letter pairs that look like other letters: a1inma, aram3x, rnobily.
+# "1" can stand for "l" or "i", so we try both sets.
+LOOKALIKE_SWAPS = [
+    [("0", "o"), ("1", "l"), ("3", "e"), ("4", "a"), ("5", "s"), ("rn", "m"), ("vv", "w")],
+    [("0", "o"), ("1", "i"), ("3", "e"), ("4", "a"), ("5", "s"), ("rn", "m"), ("vv", "w")],
+]
+
+
 def find_matches(domain, all_variants, context_only, context_words):
+    found = find_plain_matches(domain, all_variants, context_only, context_words)
+    if found:
+        return found
+    for swaps in LOOKALIKE_SWAPS:
+        swapped = domain
+        for old, new in swaps:
+            swapped = swapped.replace(old, new)
+        if swapped == domain:
+            continue
+        # A name that only appears after the swap was hidden on purpose.
+        hidden = find_plain_matches(swapped, all_variants, context_only, context_words)
+        if hidden:
+            return [(word, "lookalike", variant) for word, kind, variant in hidden]
+    return found
+
+
+def find_plain_matches(domain, all_variants, context_only, context_words):
     found = []
     matched_words = []
 
@@ -278,6 +435,8 @@ def find_matches(domain, all_variants, context_only, context_words):
     for token in tokens:
         if token in context_words:
             has_context = True
+    # A missing-letter match also accepts sa, ksa or a related word (login, verify...) next to it.
+    has_hint = has_context or any(token in COUNTRY_WORDS or token in RELATED_WORDS for token in tokens)
     if has_context:
         for token in tokens:
             if token in context_only and token not in matched_words:
@@ -289,7 +448,8 @@ def find_matches(domain, all_variants, context_only, context_words):
             if word in matched_words:
                 continue
             for variant, kind in all_variants[word].items():
-                if match_token(token, word, variant, kind, has_context, token in whole_labels):
+                context = has_hint if kind == "missing" else has_context
+                if match_token(token, word, variant, kind, context, token in whole_labels):
                     found.append((word, kind, variant))
                     matched_words.append(word)
                     break
@@ -300,6 +460,84 @@ def arabic_name(word):
     if word in NAMES_AR:
         return NAMES_AR[word]
     return word
+
+
+# Letters that look like "/" in a domain name (absher.sa／login...). They make a fake
+# address look like a real path. They raise the score only, never decide alone.
+SLASH_LIKE = ["ノ", "ん", "⁄", "∕", "／", "⧸"]
+
+
+# Free hosts: anyone can make a site here in a minute, with no ID. Many phishing pages
+# in our data sit on these. Raises the score only.
+FREE_HOSTS = ["pages.dev", "netlify.app", "vercel.app", "web.app", "firebaseapp.com",
+              "workers.dev", "edgeone.dev", "weeblysite.com", "softr.app", "site.pro",
+              "000webhostapp.com", "duckdns.org", "blogspot.com", "github.io", "pantheonsite.io", "start.page",
+              "webcindario.com", "mybluehost.me", "webselfsite.net"]
+
+
+def read_campaign_patterns(file_name):
+    # Name patterns of campaigns we already saw (private file, may be missing).
+    import re
+    try:
+        with open(file_name, encoding="utf-8") as file:
+            return [re.compile(line.strip()) for line in file if line.strip() and not line.startswith("#")]
+    except FileNotFoundError:
+        return []
+
+
+CAMPAIGN_PATTERNS = read_campaign_patterns("campaign_patterns.txt")
+
+
+# Global brands work in many countries. Most fakes of them target other countries
+# (aramex-track-au, aramex Tunisia ...), so they get a urlscan scan only when the name
+# points to Saudi Arabia, or when there is scan room left over.
+GLOBAL_BRANDS = ["aramex", "aramx", "aremex", "careem", "keeta", "imile", "lebara"]
+SAUDI_HINTS = ["sa", "ksa", "saudi", "riyadh", "jeddah", "dammam", "makkah", "madinah", "mada", "sar"]
+FOREIGN_HINTS = {"au": "AU", "australia": "AU", "nz": "NZ", "uae": "AE", "ae": "AE", "dubai": "AE",
+                 "eg": "EG", "egypt": "EG", "jo": "JO", "jordan": "JO", "kw": "KW", "kuwait": "KW",
+                 "qa": "QA", "qatar": "QA", "bh": "BH", "bahrain": "BH", "om": "OM", "oman": "OM",
+                 "lb": "LB", "tn": "TN", "tunisie": "TN", "ma": "MA", "maroc": "MA", "pk": "PK",
+                 "uk": "GB", "nl": "NL", "de": "DE", "fr": "FR", "it": "IT", "es": "ES", "tr": "TR"}
+
+
+def name_parts(domain):
+    return [part for part in re.split(r"[^a-z0-9]+", domain.lower()) if part]
+
+
+def is_global_brand(domain):
+    return any(brand in domain.lower() for brand in GLOBAL_BRANDS)
+
+
+def saudi_hint(domain):
+    return domain.lower().endswith(".sa") or any(part in SAUDI_HINTS for part in name_parts(domain))
+
+
+def foreign_country(domain):
+    # A global-brand name that names another country, like aramex.wq-track-au.com or aramex.venteek.tn.
+    if not is_global_brand(domain) or saudi_hint(domain):
+        return None
+    for part in name_parts(domain):
+        if part in FOREIGN_HINTS:
+            return FOREIGN_HINTS[part]
+    return None
+
+
+OFFICIAL_DOMAINS = None
+
+
+def official_inside(domain):
+    # A real official domain used as the START of a fake one: absher.sa.fake-domain.com.
+    # The real owner is the end of the name (fake-domain.com), not the beginning.
+    global OFFICIAL_DOMAINS
+    if OFFICIAL_DOMAINS is None:
+        try:
+            OFFICIAL_DOMAINS = read_allowlist("allowlist.txt")
+        except FileNotFoundError:
+            OFFICIAL_DOMAINS = []
+    for good in OFFICIAL_DOMAINS:
+        if ("." + domain).find("." + good + ".") >= 0 and not domain.endswith("." + good) and domain != good:
+            return good
+    return None
 
 
 def score_domain(domain, found):
@@ -325,6 +563,27 @@ def score_domain(domain, found):
     if latin != domain:
         score = score + 20
         reasons.append("فيه حروف من لغة ثانية تشبه الإنجليزية، ويظهر كذا: " + shown)
+
+    if any(letter in shown for letter in SLASH_LIKE):
+        score = score + 15
+        reasons.append("فيه حرف يشبه الشرطة المائلة (/) عشان يبين كأنه رابط رسمي")
+
+    hidden = official_inside(latin)
+    if hidden:
+        score = score + 30
+        reasons.append("نطاق رسمي (" + hidden + ") مدسوس في بداية نطاق غريب")
+
+    for pattern in CAMPAIGN_PATTERNS:
+        if pattern.match(latin):
+            score = score + 20
+            reasons.append("نفس نمط حملة تصيد سابقة")
+            break
+
+    for host in FREE_HOSTS:
+        if latin.endswith("." + host):
+            score = score + 10
+            reasons.append("على استضافة مجانية: " + host)
+            break
 
     for bait in BAIT_WORDS:
         if bait in get_parts(latin):
