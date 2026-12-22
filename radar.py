@@ -540,11 +540,24 @@ def official_inside(domain):
     return None
 
 
+# Fuzzy matches (arabizi, typo, missing letter, lookalike...) are only a reason to LOOK at a
+# domain, not proof. Alone they can reach MEDIUM at most. HIGH needs a sign of deliberate
+# deception (letters from another script, slash-like letter, official domain at the start,
+# a known campaign pattern) here, or independent evidence later (content, Safe Browsing, feeds).
+FUZZY_KINDS = ["arabizi", "typo", "similar", "missing", "lookalike"]
+# Free host, bait words and "not .sa" all come from the SAME place (the name), so together
+# they add at most this much. Many weak name signals are still one piece of evidence.
+NAME_SIGNALS_CAP = 15
+# Fuzzy matches of short names (5 letters or less) are less sure: we lower the score a little.
+SHORT_NAME = 5
+
+
 def score_domain(domain, found):
     shown = decode_domain(domain)
     latin = to_latin(shown)
     word, kind, variant = found[0]
     score = BASE_SCORE[kind]
+    deliberate = False
     if kind == "exact" or kind == "context":
         reasons = ["فيه اسم " + arabic_name(word) + " (" + word + ")"]
     else:
@@ -562,37 +575,48 @@ def score_domain(domain, found):
 
     if latin != domain:
         score = score + 20
+        deliberate = True
         reasons.append("فيه حروف من لغة ثانية تشبه الإنجليزية، ويظهر كذا: " + shown)
 
     if any(letter in shown for letter in SLASH_LIKE):
         score = score + 15
+        deliberate = True
         reasons.append("فيه حرف يشبه الشرطة المائلة (/) عشان يبين كأنه رابط رسمي")
 
     hidden = official_inside(latin)
     if hidden:
         score = score + 30
+        deliberate = True
         reasons.append("نطاق رسمي (" + hidden + ") مدسوس في بداية نطاق غريب")
 
     for pattern in CAMPAIGN_PATTERNS:
         if pattern.match(latin):
             score = score + 20
+            deliberate = True
             reasons.append("نفس نمط حملة تصيد سابقة")
             break
 
+    name_signals = 0
     for host in FREE_HOSTS:
         if latin.endswith("." + host):
-            score = score + 10
+            name_signals = name_signals + 10
             reasons.append("على استضافة مجانية: " + host)
             break
-
     for bait in BAIT_WORDS:
         if bait in get_parts(latin):
-            score = score + 10
+            name_signals = name_signals + 10
             reasons.append("فيه كلمة طُعم: " + bait)
-
     if not latin.endswith(".sa"):
-        score = score + 10
+        name_signals = name_signals + 10
         reasons.append("مو نطاق سعودي (.sa)")
+    if name_signals > NAME_SIGNALS_CAP:
+        reasons.append("إشارات الاسم الضعيفة محسوبة بحد أقصى " + str(NAME_SIGNALS_CAP) + " لأنها كلها من الاسم نفسه")
+        name_signals = NAME_SIGNALS_CAP
+    score = score + name_signals
+
+    if kind in FUZZY_KINDS and len(word) <= SHORT_NAME:
+        score = score - 10
+        reasons.append("اسم الجهة قصير (" + word + ")، فالتشابه أضعف كدليل")
 
     if score >= 70:
         level = "HIGH"
@@ -600,7 +624,20 @@ def score_domain(domain, found):
         level = "MEDIUM"
     else:
         level = "LOW"
+    if level == "HIGH" and kind in FUZZY_KINDS and not deliberate:
+        level = "MEDIUM"
+        reasons.append("مطابقة تقريبية بدون دليل مستقل: أعلى شي متوسطة لين يجي دليل من المحتوى أو مصدر أمني")
     return score, level, reasons
+
+
+def log_evidence(cursor, domain, signal, strength, direction, source):
+    # Evidence log: what raised (+) or lowered (-) a domain, how strong, from where, and when.
+    # "Strongly suspected" describes the weight of evidence, not a verdict that it is fraud.
+    cursor.execute("""CREATE TABLE IF NOT EXISTS evidence_log (
+        domain TEXT NOT NULL, at TEXT NOT NULL, signal TEXT NOT NULL,
+        strength TEXT, direction TEXT, source TEXT)""")
+    cursor.execute("INSERT INTO evidence_log (domain, at, signal, strength, direction, source) VALUES (?, ?, ?, ?, ?, ?)",
+                   (domain, datetime.now().strftime("%Y-%m-%d %H:%M"), signal[:200], strength, direction, source))
 
 
 def write_report(suspects, checked):
