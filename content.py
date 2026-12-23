@@ -6,6 +6,7 @@
 #
 # Needs yara-python. On Ubuntu: sudo apt install python3-yara
 
+import re
 import sys
 
 import yara
@@ -36,20 +37,68 @@ def normalize_arabic(text):
 ENTITY_NAMES = [normalize_arabic(name) for name in read_entity_names()]
 
 
-def scan_html(html):
+# Sites where the login box belongs to the platform itself (Udemy Business, Jira ...).
+# A company name there is a customer of the platform, so it is only weak evidence.
+PLATFORM_LOGINS = ["udemy.com", "atlassian.net", "okta.com", "instructure.com"]
+
+
+def name_pattern(name):
+    # The name must be a WHOLE word: "jadwal" is not "jadwa" and "maharajah" is not "haraj".
+    if re.search("[a-z]", name):
+        # "stcbank" also matches "stc bank" and "stc-bank". "alrajhi" also matches "alrajhibank".
+        letters = "[ _-]?".join(re.escape(ch) for ch in name if ch not in " _-")
+        return re.compile("(?<![a-z0-9])" + letters + "(?:bank|ksa|sa|pay|app|online)?(?![a-z0-9])")
+    # Arabic words may start with small joined words: و ب ل ال (بابشر، والراجحي).
+    return re.compile("(?<![\u0621-\u064a])[وبلف]?(?:ال|لل)?" + re.escape(name) + "(?![\u0621-\u064a])")
+
+
+NAME_PATTERNS = [(name, name_pattern(name)) for name in ENTITY_NAMES]
+
+
+def visible_text(html):
+    # Only what a visitor reads. Code, tags and links are removed, because the site's own
+    # address inside a link used to count as "the page names the entity".
+    text = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", html)
+    text = re.sub(r"(?s)<!--.*?-->", " ", text)
+    words = re.findall(r"""(?i)\b(?:alt|placeholder|aria-label)\s*=\s*["']([^"']+)["']""", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text) + " " + " ".join(words)
+    return re.sub(r"(?i)(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?", " ", text)
+
+
+def named_in(text):
+    text = normalize_arabic(text.lower())
+    return [name for name, pattern in NAME_PATTERNS if pattern.search(text)]
+
+
+def scan_html(html, title="", domain=""):
     # Returns two lists: strong evidence and weak evidence (rule name + description).
     strong = []
     weak = []
-    for match in RULES.match(data=html.encode("utf-8", errors="ignore")):
-        text = match.rule + ": " + match.meta.get("description", "")
-        if match.rule == "password_form":
-            # A password box is normal on many sites. On a page that names a Saudi entity
-            # (and is not the entity's own site), it is a fake login page.
-            page = normalize_arabic(html.lower())
-            named = [name for name in ENTITY_NAMES if name in page]
-            if named:
-                strong.append("fake login page: password form + '" + named[0] + "'")
-                continue
+    rules = {match.rule: match for match in RULES.match(data=html.encode("utf-8", errors="ignore"))}
+    for rule, match in rules.items():
+        text = rule + ": " + match.meta.get("description", "")
+        if rule == "password_form":
+            # A password box is normal on many sites. It is a fake login page (strong) when:
+            #   1. the page TITLE names a Saudi entity, or
+            #   2. the visible text names it, the page has another bait too,
+            #      and a Latin name is also in the domain.
+            # A name that is only in the visible text is weak.
+            if not title:
+                found = re.search(r"(?is)<title[^>]*>(.*?)</title>", html)
+                title = found.group(1) if found else ""
+            in_title = named_in(title)
+            in_text = named_in(visible_text(html))
+            platform = any(domain.endswith("." + host) for host in PLATFORM_LOGINS)
+            in_both = [name for name in in_text if not re.search("[a-z]", name) or name in domain]
+            if in_title and not platform:
+                strong.append("fake login page: password form + '" + in_title[0] + "' in the title")
+            elif in_both and len(rules) >= 2 and not platform:
+                strong.append("fake login page: password form + '" + in_both[0] + "' in the text + another bait")
+            elif in_title or in_text:
+                weak.append("login page that mentions '" + (in_title + in_text)[0] + "'")
+            else:
+                weak.append(text)
+            continue
         if match.meta.get("strength") == "strong":
             strong.append(text)
         else:
@@ -85,7 +134,25 @@ def run_tests():
         if not ok:
             failed = failed + 1
         print("  ", "OK  " if ok else "FAIL", name.ljust(18), found)
-    print("Failed:", failed, "of", len(TESTS))
+    # The fake-login rule: does it give strong evidence when it should, and only then?
+    box = '<form><input type="password"></form>'
+    logins = [
+        ("absher clone", "<title>تسجيل الدخول — أبشر</title>" + box, "absher-x.example", True),
+        ("name with spaces", "<title>STC Bank login</title>" + box, "x.example", True),
+        ("text + bait", "<title>Login</title><p>أبشر</p><p>ادفع رسوم التوصيل</p>" + box, "x.example", True),
+        ("part of a word", "<title>Maharajah Support Desk</title>" + box, "maharajah.example", False),
+        ("jadwal, not jadwa", "<title>jadwal</title>" + box, "jadwal.example", False),
+        ("only in a link", "<title>Sign in</title><a href='https://webook.example/'>go</a>" + box, "webook.example", False),
+        ("only in the text", "<title>Login</title><p>دورة أسهم أرامكو</p>" + box, "x.example", False),
+        ("platform login", "<title>Stcbank | Udemy Business</title>" + box, "stcbank.udemy.com", False),
+    ]
+    for name, html, domain, expected in logins:
+        strong, weak = scan_html(html, "", domain)
+        ok = bool(strong) == expected
+        if not ok:
+            failed = failed + 1
+        print("  ", "OK  " if ok else "FAIL", name.ljust(18), strong or weak)
+    print("Failed:", failed, "of", len(TESTS) + len(logins))
 
 
 def main():
